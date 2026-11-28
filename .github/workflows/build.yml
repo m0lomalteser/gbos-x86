@@ -1,0 +1,94 @@
+name: Build gbOS86 Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_type:
+        description: "Image-Typ (--standard, --looper oder --auto)"
+        required: true
+        default: "standard"
+        type: choice
+        options:
+          - standard
+          - looper
+          - auto
+      data_size:
+        description: "Sparse /data Größe in GB (nur relevant bei --looper)"
+        required: false
+        default: "32"
+        type: string
+      dry_run:
+        description: "Nur --dry-run ausführen (ohne großen Download/Build)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-gbos86:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Check disk space and environment
+        run: |
+          df -h
+          docker info
+          python3 --version
+          curl --version | head -n 1
+
+      - name: Free up extra runner disk space if needed
+        run: |
+          # GitHub ubuntu-latest Runners haben oft gecachte Toolchains/Images;
+          # bei Bedarf Platz schaffen, damit 35+ GB sicher frei bleiben.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          docker system prune -af || true
+          df -h
+
+      - name: Clone gbos-x86 repository
+        run: |
+          git clone https://github.com/linuxkid473/gbos-x86.git gbos-x86
+          cd gbos-x86
+          git rev-parse --short HEAD
+
+      - name: Build gbOS86 image
+        working-directory: gbos-x86
+        run: |
+          chmod +x ./build.sh
+
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ./build.sh --dry-run
+            exit 0
+          fi
+
+          case "${{ inputs.image_type }}" in
+            standard)
+              ./build.sh --standard
+              ;;
+            looper)
+              ./build.sh --looper --data-size "${{ inputs.data_size }}"
+              ;;
+            auto)
+              ./build.sh --auto
+              ;;
+            *)
+              echo "Unbekannter image_type: ${{ inputs.image_type }}"
+              exit 1
+              ;;
+          esac
+
+      - name: List generated build outputs
+        if: ${{ inputs.dry_run != 'true' }}
+        run: |
+          ls -lh gbos-x86/dist/ || true
+
+      - name: Upload built image artifact
+        if: ${{ inputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gbOS86-${{ inputs.image_type }}-${{ github.run_id }}
+          path: gbos-x86/dist/gbOS86-*.img
+          if-no-files-found: error
+          retention-days: 7
