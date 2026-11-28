@@ -1,21 +1,12 @@
-name: Build gbOS86 Image
+name: Build gbOS86 (Lenovo Chromebook Flex i5)
 
 on:
   workflow_dispatch:
     inputs:
-      image_type:
-        description: "Image-Typ (--standard, --looper oder --auto)"
+      data_size_gb:
+        description: "Userdata (/data) Größe in GB für Option 1 (looper)"
         required: true
-        default: "standard"
-        type: choice
-        options:
-          - standard
-          - looper
-          - auto
-      data_size:
-        description: "Sparse /data Größe in GB (nur relevant bei --looper)"
-        required: false
-        default: "32"
+        default: "64"
         type: string
       dry_run:
         description: "Nur --dry-run ausführen (ohne großen Download/Build)"
@@ -27,22 +18,20 @@ permissions:
   contents: read
 
 jobs:
-  build-gbos86:
+  build-lenovo-flex-i5:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
 
     steps:
-      - name: Check disk space and environment
+      - name: Check environment and free disk space
         run: |
           df -h
           docker info
           python3 --version
           curl --version | head -n 1
 
-      - name: Free up extra runner disk space if needed
+      - name: Free up extra runner disk space
         run: |
-          # GitHub ubuntu-latest Runners haben oft gecachte Toolchains/Images;
-          # bei Bedarf Platz schaffen, damit 35+ GB sicher frei bleiben.
           sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
           docker system prune -af || true
           df -h
@@ -53,42 +42,40 @@ jobs:
           cd gbos-x86
           git rev-parse --short HEAD
 
-      - name: Build gbOS86 image
+      - name: Prepare Lenovo Chromebook Flex (Intel i5) profile hints
+        working-directory: gbos-x86
+        run: |
+          # Setzt optionale Hinweise für ein Lenovo Chromebook Flex (Intel Core i5),
+          # falls build.sh bzw. make_gbos86_image.sh diese Variablen auswertet.
+          export DETECTED_DEVICE_MODEL="Lenovo Chromebook Flex (Intel Core i5)"
+          export DETECTED_CPU_VENDOR="GenuineIntel"
+
+      - name: Run build.sh answering interactive prompts for Lenovo Chromebook Flex i5
         working-directory: gbos-x86
         run: |
           chmod +x ./build.sh
 
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            ./build.sh --dry-run
+            printf '1\n%s\ny\n' "${{ inputs.data_size_gb }}" | ./build.sh --dry-run
             exit 0
           fi
 
-          case "${{ inputs.image_type }}" in
-            standard)
-              ./build.sh --standard
-              ;;
-            looper)
-              ./build.sh --looper --data-size "${{ inputs.data_size }}"
-              ;;
-            auto)
-              ./build.sh --auto
-              ;;
-            *)
-              echo "Unbekannter image_type: ${{ inputs.image_type }}"
-              exit 1
-              ;;
-          esac
+          # Beantwortet interaktiv:
+          # 1) "1" -> Auto-tailored persistent image for this device (MODE=boot) [Default]
+          # 2) "<data_size_gb>" -> Enter userdata (/data) size in GB
+          # 3) "y" -> Continue? [y/N] (falls Downloads anstehen)
+          printf '1\n%s\ny\n' "${{ inputs.data_size_gb }}" | ./build.sh
 
-      - name: List generated build outputs
+      - name: Inspect generated image in dist/
         if: ${{ inputs.dry_run != 'true' }}
         run: |
           ls -lh gbos-x86/dist/ || true
 
-      - name: Upload built image artifact
+      - name: Upload gbOS86 image artifact
         if: ${{ inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: gbOS86-${{ inputs.image_type }}-${{ github.run_id }}
+          name: gbOS86-lenovo-flex-i5-${{ github.run_id }}
           path: gbos-x86/dist/gbOS86-*.img
           if-no-files-found: error
           retention-days: 7
